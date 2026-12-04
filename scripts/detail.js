@@ -1,14 +1,12 @@
 "use strict";
 
-function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
+function createWorkDetail({ artwork, reduced, requestFrame }) {
   const dialog = document.querySelector(".detail");
-  const archive = document.querySelector("#archive");
-  const closeButton = dialog.querySelector(".close-film");
   const poster = dialog.querySelector("#poster-image");
   const print = dialog.querySelector("#print");
   const blots = dialog.querySelector("#blots");
-  const watch = dialog.querySelector(".watch");
-  const availability = dialog.querySelector("#availability");
+  const process = dialog.querySelector(".process");
+  const note = dialog.querySelector("#process-note");
   const inkDrops = [
     [150, 330, 0], [340, 600, 120], [250, 120, 220], [90, 760, 300],
     [400, 250, 360], [260, 860, 420], [230, 470, 180]
@@ -19,7 +17,7 @@ function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
     blots.append(circle);
     return { circle, delay };
   });
-  let transition, opener, cover;
+  let transition, cover;
   let inkStart = null;
   let closing = false;
   const paperEase = "cubic-bezier(.76,0,.18,1)";
@@ -34,24 +32,37 @@ function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
     ];
   }
 
-  function open(film, face) {
-    if (!dialog.hidden) return;
-    cover = face;
-    opener = document.activeElement.closest("button, a");
-    dialog.querySelector(".sub").textContent = film.romaji + " / " + film.kanji;
-    dialog.querySelector("h2").textContent = film.title;
-    dialog.querySelector(".meta").textContent = film.year + " / " + film.genre + " / " + film.minutes + " min";
-    dialog.querySelector(".synopsis").textContent = film.synopsis;
-    availability.hidden = true;
-    watch.setAttribute("aria-expanded", "false");
+  function reset() {
+    if (transition) {
+      transition.onfinish = null;
+      transition.cancel();
+      transition = null;
+    }
+    dialog.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+    dialog.hidden = true;
+    closing = false;
+    inkStart = null;
+  }
 
-    artwork.showPoster(poster, film);
+  function open(work, face) {
+    reset();
+    cover = face;
+    dialog.querySelector(".sub").textContent = work.category;
+    dialog.querySelector("h1").textContent = work.title;
+    dialog.querySelector(".meta").textContent = work.year + " / " + work.materials;
+    dialog.querySelector(".synopsis").textContent = work.concept;
+    dialog.querySelector(".credit").textContent = work.sample ? "Illustrative work and placeholder image." : "";
+    dialog.querySelector("#image-caption").textContent = work.alt;
+    note.hidden = true;
+    note.textContent = work.process || "";
+    process.hidden = !work.process;
+    process.setAttribute("aria-expanded", "false");
+    artwork.showPoster(poster, work);
     print.setAttribute("mask", "url(#ink)");
     for (const { circle } of inkDrops) circle.setAttribute("r", 0);
     const sequence = frames();
     dialog.hidden = false;
     dialog.scrollTop = 0;
-    archive.inert = true;
     transition = dialog.animate(sequence, { duration: reduced.matches ? 1 : 1050, easing: paperEase, fill: "both" });
     transition.onfinish = () => { transition.cancel(); transition = null; };
     dialog.querySelectorAll(".copy .mask > div").forEach((el, i) => {
@@ -61,7 +72,7 @@ function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
       });
     });
     inkStart = performance.now() + (reduced.matches ? -5000 : 520);
-    closeButton.focus({ preventScroll: true });
+    dialog.querySelector("h1").focus({ preventScroll: true });
     requestFrame();
   }
 
@@ -81,7 +92,7 @@ function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
     return true;
   }
 
-  function close() {
+  function close(onClosed) {
     if (dialog.hidden || closing) return;
     closing = true;
     const sequence = frames().reverse();
@@ -98,16 +109,14 @@ function createFilmDetail({ artwork, reduced, requestFrame, restoreFocus }) {
       transition = null;
       closing = false;
       inkStart = null;
-      archive.inert = false;
-      restoreFocus(opener);
+      onClosed();
       requestFrame();
     };
   }
 
-  watch.onclick = () => {
-    availability.hidden = !availability.hidden;
-    watch.setAttribute("aria-expanded", String(!availability.hidden));
+  process.onclick = () => {
+    note.hidden = !note.hidden;
+    process.setAttribute("aria-expanded", String(!note.hidden));
   };
-  closeButton.onclick = close;
-  return { open, close, draw };
+  return { open, close, reset, draw };
 }

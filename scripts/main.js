@@ -2,13 +2,13 @@
 
 (() => {
   const archive = document.querySelector("#archive");
-  const dialog = document.querySelector(".detail");
-  const catalogue = document.querySelector(".index");
+  const page = document.querySelector("#page");
+  const sheet = document.querySelector(".detail");
   const back = document.querySelector("#back");
+  const tabs = [...document.querySelectorAll(".navigation a")];
+  const indicator = document.querySelector(".indicator");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const artwork = createArtwork();
-  let frame = null;
-  let previous = 0;
+  let route = "", frame = null, previous = 0;
 
   function requestFrame() {
     if (frame !== null || document.hidden) return;
@@ -19,92 +19,99 @@
   function render(now) {
     const dt = Math.max(0, Math.min(.05, (now - previous) / 1000));
     previous = now;
-    const moving = shelf.draw(dt);
+    const moving = !archive.hidden && shelf.draw(dt);
     const printing = detail.draw(now);
     frame = moving || printing ? requestAnimationFrame(render) : null;
   }
 
-  const detail = createFilmDetail({
-    artwork, reduced, requestFrame,
-    restoreFocus(opener) {
-      if (opener && !opener.classList.contains("tape") && opener.isConnected) opener.focus({ preventScroll: true });
-      else shelf.focusCover();
-    }
-  });
+  const artwork = createArtwork();
+  const detail = createWorkDetail({ artwork, reduced, requestFrame });
   const shelf = createShelf({
-    artwork, reduced, requestFrame, openFilm: detail.open,
-    isBrowsing: () => dialog.hidden && catalogue.hidden
+    artwork, reduced, requestFrame,
+    openWork(work) { location.hash = "work/" + work.id; },
+    isBrowsing: () => route === "portfolio" && sheet.hidden
   });
 
-  function closeCatalogue() {
-    catalogue.hidden = true;
-    archive.inert = false;
-    back.focus({ preventScroll: true });
+  function moveIndicator() {
+    const tab = tabs.find(item => item.hasAttribute("aria-current"));
+    indicator.style.width = tab.offsetWidth + "px";
+    indicator.style.transform = "translateX(" + tab.offsetLeft + "px)";
+  }
+
+  function navigate() {
+    let next = location.hash.slice(1) || "portfolio";
+    const work = works.find(item => next === "work/" + item.id);
+    const project = projects.find(item => next === "project/" + item.id);
+    const pages = { about: aboutPage, projects: projectsPage, contact: contactPage, index: indexPage };
+    if (!work && !project && !Object.hasOwn(pages, next) && next !== "portfolio") {
+      history.replaceState(null, "", "#portfolio");
+      next = "portfolio";
+    }
+    const old = route;
+    route = next;
+    const active = project ? "projects" : work || next === "index" ? "portfolio" : next;
+    for (const tab of tabs) {
+      if (tab.hash === "#" + active) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+    moveIndicator();
+    back.href = project ? "#projects" : next === "portfolio" ? "#index" : "#portfolio";
+    back.textContent = project ? "Back / Projects" : next === "portfolio" ? "Work index" : "Back / Portfolio";
+    back.setAttribute("aria-label", back.textContent);
+    document.body.classList.toggle("inner-page", next !== "portfolio");
+    page.hidden = Boolean(work) || next === "portfolio";
+    archive.hidden = !page.hidden;
+    archive.inert = Boolean(work);
+    if (work) {
+      shelf.measure();
+      detail.open(work, shelf.selectImmediately(works.indexOf(work)));
+    } else if (next === "portfolio") {
+      shelf.measure();
+      shelf.draw(0);
+      if (!sheet.hidden) {
+        archive.inert = true;
+        detail.close(() => { archive.inert = false; shelf.focusCover(); });
+      } else if (old) shelf.focusCover();
+    } else {
+      detail.reset();
+      page.replaceChildren(project ? projectPage(project) : pages[next]());
+      page.scrollTop = 0;
+      page.querySelector("h1").focus({ preventScroll: true });
+    }
+    const title = work?.title || project?.title || (next === "index" ? "Work index" : tabs.find(tab => tab.hasAttribute("aria-current")).textContent);
+    document.title = title + " | " + profile.name;
     requestFrame();
   }
 
-  back.onclick = event => {
-    event.preventDefault();
-    catalogue.hidden = false;
-    archive.inert = true;
-    catalogue.querySelector(".close-index").focus();
-    requestFrame();
-  };
-  catalogue.querySelector(".close-index").onclick = closeCatalogue;
-  const list = catalogue.querySelector("ol");
-  films.forEach((film, index) => {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    const year = document.createElement("span");
-    year.className = "lbl";
-    year.textContent = film.year;
-    button.append(year, document.createTextNode(film.title));
-    button.onclick = () => { closeCatalogue(); shelf.goTo(index); };
-    item.append(button);
-    list.append(item);
-  });
-
+  window.addEventListener("hashchange", navigate);
   document.addEventListener("keydown", event => {
-    const modal = !dialog.hidden ? dialog : !catalogue.hidden ? catalogue : null;
-    if (modal) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (modal === dialog) detail.close();
-        else closeCatalogue();
-      }
-      if (event.key === "Tab") {
-        const controls = modal.querySelectorAll("button, a[href]");
-        const first = controls[0], last = controls[controls.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === "Escape" && route !== "portfolio") {
+      event.preventDefault();
+      location.hash = back.hash;
       return;
     }
+    if (route !== "portfolio" || !sheet.hidden) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       shelf.step(event.key === "ArrowLeft" ? -1 : 1);
     }
-    if (event.key === "Enter" && document.activeElement === document.body) {
+    if (event.key === "Enter" && (document.activeElement === document.body || document.activeElement.matches(".jewel-box"))) {
       event.preventDefault();
       shelf.openCurrent();
     }
   });
 
-  if (/^https?:$/.test(location.protocol)) {
-    const url = encodeURIComponent(location.href.split("#")[0]);
-    document.querySelector("#fb").href += "?u=" + url;
-    document.querySelector("#tw").href += "?url=" + url + "&text=Leon%20Vasari%20Filmography";
+  function measure() {
+    moveIndicator();
+    if (!archive.hidden) shelf.measure();
   }
-
-  window.addEventListener("resize", shelf.measure);
+  window.addEventListener("resize", measure);
   reduced.addEventListener("change", requestFrame);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      cancelAnimationFrame(frame);
-      frame = null;
-    } else requestFrame();
+    if (document.hidden) { cancelAnimationFrame(frame); frame = null; }
+    else requestFrame();
   });
-  shelf.measure();
-  document.fonts.ready.then(shelf.measure);
-  artwork.loadOriginals();
+  navigate();
+  document.fonts.ready.then(measure);
 })();

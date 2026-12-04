@@ -1,6 +1,6 @@
 "use strict";
 
-function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
+function createShelf({ artwork, reduced, isBrowsing, openWork, requestFrame }) {
   const shelf = document.querySelector(".shelf");
   const stage = shelf.querySelector(".stage");
   const cursor = document.querySelector(".cursor");
@@ -8,24 +8,33 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
   probe.className = "height-probe";
   document.body.append(probe);
   const fine = matchMedia("(pointer:fine)");
-  const tapes = [];
-  const renderer = createTapeRenderer(stage, tapes);
-  const labels = createShelfLabels(goTo, reduced);
-  const count = films.length * 3;
+  const boxes = [];
+  const renderer = createBoxRenderer(stage, boxes);
+  const labels = createShelfLabels(reduced);
+  let count = 0;
   const wrap = (n, size) => ((n % size) + size) % size;
-  let position = films.length + 5, target = position, selected = -1, hovered = -1;
+  let position = works.length, target = position, selected = -1, hovered = -1;
   let width, height, depth, stride, centerY;
   let gesture, wheelTimer, suppressClick = false;
   let mx = innerWidth / 2, my = 0, cx = mx, cy = 0, tiltY = 0, tiltX = 0;
   let pointerSeen = false, overControl = false, lastCursorMode, lastCursorTransform;
 
   function measure() {
+    if (!works.length) {
+      shelf.hidden = true;
+      document.querySelector(".caption h1 span").textContent = "Works to follow";
+      document.querySelector(".prev").hidden = document.querySelector(".next").hidden = true;
+      return;
+    }
     width = innerWidth;
     height = probe.getBoundingClientRect().height;
     const bounds = shelf.getBoundingClientRect();
     centerY = bounds.top + bounds.height / 2;
-    labels.measure(films[wrap(Math.round(position), films.length)]);
+
     ({ stride, depth } = renderer.resize(width, height));
+    // Keep a full cycle beyond each visible edge, even on a wide, shallow screen.
+    const cycles = Math.ceil((width + depth * 3) / (stride * works.length)) + 2;
+    while (count < cycles * works.length) addBox(count++);
     requestFrame();
   }
 
@@ -38,29 +47,37 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
   function step(direction) { setTarget(Math.round(target) + direction); }
 
   function goTo(index) {
-    const base = Math.round(target), half = films.length / 2;
-    setTarget(base + wrap(index - base + half, films.length) - half);
+    const base = Math.round(target), half = works.length / 2;
+    setTarget(base + wrap(index - base + half, works.length) - half);
+  }
+
+  // Resolve deep links before measuring the source rectangle for the reveal.
+  function selectImmediately(index) {
+    goTo(index);
+    position = target;
+    draw(0);
+    return boxes[selected].cover;
   }
 
   function openCurrent() {
     if (selected < 0 || !isBrowsing()) return;
     setTarget(Math.round(position));
     hovered = -1;
-    openFilm(tapes[selected].film, tapes[selected].cover);
+    openWork(boxes[selected].work, boxes[selected].cover);
   }
 
-  for (let v = 0; v < count; v++) {
-    const index = v % films.length, film = films[index];
+  function addBox(v) {
+    const index = v % works.length, work = works[index];
     const button = document.createElement("button");
-    button.className = "tape";
+    button.className = "jewel-box";
     button.tabIndex = -1;
     button.type = "button";
-    button.setAttribute("aria-label", film.title + " (" + film.year + ")");
+    button.setAttribute("aria-label", work.title + " (" + work.year + ")");
     const spine = document.createElement("span"), cover = document.createElement("span");
     spine.className = "face sp";
     cover.className = "face cv";
     button.append(spine, cover);
-    artwork.register(spine, cover, film, index);
+    artwork.register(spine, cover, work);
     button.onpointerenter = () => { hovered = v; requestFrame(); };
     button.onpointerleave = () => { if (hovered === v) hovered = -1; requestFrame(); };
     button.onclick = () => {
@@ -70,7 +87,7 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
       else setTarget(Math.round(position + offset));
     };
     stage.append(button);
-    tapes.push({ v, film, button, cover, spine, lift: 0 });
+    boxes.push({ v, work, button, cover, spine, lift: 0 });
   }
 
   function trackPointer(event) {
@@ -82,7 +99,7 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
       document.documentElement.classList.add("pointer-ready");
       cursor.style.visibility = "visible";
     }
-    overControl = Boolean(event.target.closest?.("button:not(.tape),a"));
+    overControl = Boolean(event.target.closest?.("button:not(.jewel-box),a"));
     requestFrame();
   }
   document.addEventListener("pointermove", trackPointer);
@@ -93,7 +110,7 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
     requestFrame();
   });
   shelf.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!isBrowsing() || !event.isPrimary || event.button !== 0) return;
     clearTimeout(wheelTimer);
     suppressClick = false;
     gesture = { id: event.pointerId, x: event.clientX, start: target, dragging: false };
@@ -120,7 +137,7 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
   window.addEventListener("pointerup", endDrag);
   window.addEventListener("pointercancel", endDrag);
   window.addEventListener("wheel", event => {
-    if (!isBrowsing() || event.ctrlKey) return;
+    if (!count || !isBrowsing() || event.ctrlKey || event.target.closest('header,footer')) return;
     event.preventDefault();
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
@@ -136,6 +153,7 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
   }
 
   function draw(dt) {
+    if (!count) return false;
     const factor = k => reduced.matches ? 1 : 1 - Math.exp(-k * dt);
     const previous = position;
     position = approach(position, target, factor(gesture?.dragging ? 18 : 5.2), .0001);
@@ -146,13 +164,14 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
     }
     const next = wrap(Math.round(position), count);
     if (selected !== next) {
-      const old = tapes[selected];
+      const old = boxes[selected];
       if (old) {
         old.button.tabIndex = -1;
-        labels.change(tapes[next].film, direction);
+
       }
+      labels.change(boxes[next].work, direction, !old);
       selected = next;
-      tapes[selected].button.tabIndex = 0;
+      boxes[selected].button.tabIndex = 0;
       if (old && document.activeElement === old.button) focusCover();
     }
     const browsing = isBrowsing();
@@ -178,6 +197,6 @@ function createShelf({ artwork, reduced, isBrowsing, openFilm, requestFrame }) {
       (pointerSeen && fine.matches && (cx !== mx || cy !== my));
   }
 
-  function focusCover() { tapes[selected]?.button.focus({ preventScroll: true }); }
-  return { measure, draw, goTo, step, openCurrent, focusCover };
+  function focusCover() { boxes[selected]?.button.focus({ preventScroll: true }); }
+  return { measure, draw, goTo, step, selectImmediately, openCurrent, focusCover };
 }
